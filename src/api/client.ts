@@ -211,7 +211,13 @@ export class SkylightClient {
       return {} as T;
     }
 
-    return response.json() as Promise<T>;
+    // Handle empty responses (e.g. DELETE returning 200 with no body)
+    const text = await response.text();
+    if (!text) {
+      return {} as T;
+    }
+
+    return JSON.parse(text) as T;
   }
 
   /**

@@ -97,6 +97,7 @@ Returns chores with their assignees, due dates, and completion status.`,
 
             const parts = [
               `- ${attrs.summary}`,
+              `  ID: ${chore.id}`,
               `  Date: ${formatDateForDisplay(attrs.start)}${attrs.start_time ? ` at ${attrs.start_time}` : ""}`,
               `  Status: ${attrs.status}`,
             ];
@@ -183,24 +184,39 @@ The chore will appear on the Skylight display.`,
         const config = getConfig();
         const choreDate = date ? parseDate(date, config.timezone) : getTodayDate(config.timezone);
 
-        // Resolve assignee to category ID
-        let categoryId: string | undefined;
-        if (assignee) {
-          const category = await findCategoryByName(assignee);
-          if (category) {
-            categoryId = category.id;
-          } else {
-            return {
-              content: [
-                {
-                  type: "text" as const,
-                  text: `Could not find a family member named "${assignee}". Use get_family_members to see available family members.`,
-                },
-              ],
-              isError: true,
-            };
-          }
+        // Resolve assignee to category ID (required by the API)
+        if (!assignee) {
+          // Fetch and list available categories so the user knows what to pass
+          const { getCategories } = await import("../api/endpoints/categories.js");
+          const categories = await getCategories();
+          const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `The Skylight API requires a category (family member) for every chore.\nPlease provide an assignee. Available: ${names || "none found — check your frame ID"}`,
+              },
+            ],
+            isError: true,
+          };
         }
+
+        const category = await findCategoryByName(assignee);
+        if (!category) {
+          const { getCategories } = await import("../api/endpoints/categories.js");
+          const categories = await getCategories();
+          const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `Could not find a family member named "${assignee}".\nAvailable categories: ${names || "none found"}`,
+              },
+            ],
+            isError: true,
+          };
+        }
+        const categoryId = category.id;
 
         // Convert simple recurrence patterns to RRULE
         let recurrenceSet: string | undefined;
@@ -356,18 +372,22 @@ Use this when:
 Parameters:
 - choreId (required): ID of the chore to delete (from get_chores)
 
-Note: This permanently removes the chore. For recurring chores, this may only delete one instance.`,
+Note: This permanently removes the chore. For recurring chores, you must specify applyTo: 'future' (this and all future occurrences) or 'all' (entire series).`,
     {
       choreId: z.string().describe("ID of the chore to delete"),
+      applyTo: z
+        .enum(["future", "all"])
+        .optional()
+        .describe("For recurring chores (required): 'future' (this and all future occurrences) or 'all' (entire series). Not needed for non-recurring chores."),
     },
-    async ({ choreId }) => {
+    async ({ choreId, applyTo }) => {
       try {
-        await deleteChore(choreId);
+        await deleteChore(choreId, applyTo);
         return {
           content: [
             {
               type: "text" as const,
-              text: `Deleted chore (ID: ${choreId})`,
+              text: `Deleted chore (ID: ${choreId})${applyTo ? ` [apply_to: ${applyTo}]` : ""}`,
             },
           ],
         };
